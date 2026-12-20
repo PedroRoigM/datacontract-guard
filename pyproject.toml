@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "datacontract-guard"
-version = "0.1.0"
+version = "0.2.0"
 description = "Lightweight CLI & Python library for validating YAML Data Contracts, schema drift, and data quality gates in CI/CD pipelines (CSV, JSON/NDJSON, Parquet, DuckDB)."
 readme = "README.md"
 license = { text = "MIT" }

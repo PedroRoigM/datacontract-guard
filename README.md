@@ -53,6 +53,9 @@ uv run datacontract-guard init examples/telemetry_valid.jsonl --out starter_cont
 
 # 4. Classify breaking vs. non-breaking schema evolution between two contract versions
 uv run datacontract-guard diff old_contract.yaml new_contract.yaml
+
+# 5. Split valid vs. DLQ records in a single O(1) DuckDB SQL predicate-pushdown pass
+uv run datacontract-guard split examples/f1_telemetry_contract.yaml examples/telemetry_drifted.jsonl --valid-out valid.jsonl --dlq-out dlq.jsonl
 ```
 
 ---

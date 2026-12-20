@@ -60,6 +60,16 @@ class ContractDiffItem:
     change: str
 
 
+@dataclass(slots=True)
+class SplitResult:
+    """Result of single-pass O(1) SQL predicate pushdown splitting valid vs. DLQ rows."""
+
+    valid_rows: list[dict[str, Any]]
+    dlq_rows: list[dict[str, Any]]
+    duration_ms: float
+    duckdb_scans: int = 1
+
+
 def _quote_ident(name: str) -> str:
     escaped = name.replace('"', '""')
     return f'"{escaped}"'
@@ -490,4 +500,125 @@ def infer_contract(dataset_path: str | Path, name: str | None = None) -> DataCon
         version="1.0.0",
         description=f"Auto-inferred starter contract from {path.name}",
         columns=cols,
+    )
+
+
+def _sql_literal(value: Any) -> str:
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float)):
+        return str(value)
+    escaped = str(value).replace("'", "''")
+    return f"'{escaped}'"
+
+
+def split_dataset(contract: DataContract, dataset_path: str | Path) -> SplitResult:
+    """Split dataset rows into valid and DLQ partitions in a single vectorized DuckDB scan.
+
+    Uses SQL predicate pushdown and window functions (for uniqueness) so even high-chaos
+    batches isolate every offending record in O(1) scan rather than O(k log N) retries.
+    """
+    started = time.perf_counter()
+    path = Path(dataset_path)
+    con = duckdb.connect(database=":memory:")
+
+    try:
+        _load_dataset_view(con, path)
+        desc_rows = con.execute("DESCRIBE _ds").fetchall()
+        actual_schema: dict[str, tuple[str, LogicalType]] = {
+            str(r[0]): (str(r[1]), _duckdb_type_to_logical(str(r[1]))) for r in desc_rows
+        }
+        col_names = [str(r[0]) for r in desc_rows]
+
+        # Schema-level breaking drift rejects the batch atomically
+        schema_errors: list[str] = []
+        for col in contract.columns:
+            if col.name not in actual_schema:
+                schema_errors.append(f"missing_column:{col.name}")
+            elif not _types_compatible(col.type, actual_schema[col.name][1]):
+                schema_errors.append(
+                    f"type_mismatch:{col.name}:"
+                    f"expected={col.type},actual={actual_schema[col.name][1]}"
+                )
+
+        if schema_errors:
+            raw_rows = con.execute("SELECT * FROM _ds").fetchall()
+            dlq_all = [
+                {
+                    "raw_payload": dict(zip(col_names, r, strict=True)),
+                    "dlq_reason": list(schema_errors),
+                }
+                for r in raw_rows
+            ]
+            return SplitResult(
+                valid_rows=[],
+                dlq_rows=dlq_all,
+                duration_ms=round((time.perf_counter() - started) * 1000, 2),
+                duckdb_scans=1,
+            )
+
+        # Build single-pass SQL violation array expression per row
+        rule_exprs: list[str] = []
+        for col in contract.columns:
+            qcol = _quote_ident(col.name)
+            if not col.nullable:
+                rule_exprs.append(
+                    f"CASE WHEN {qcol} IS NULL THEN 'not_null:{col.name}' ELSE NULL END"
+                )
+            if col.unique:
+                rule_exprs.append(
+                    f"CASE WHEN {qcol} IS NOT NULL AND "
+                    f"COUNT(*) OVER (PARTITION BY {qcol}) > 1 "
+                    f"THEN 'unique:{col.name}' ELSE NULL END"
+                )
+            if col.type in {"int", "float"} and (col.min is not None or col.max is not None):
+                bounds: list[str] = []
+                if col.min is not None:
+                    bounds.append(f"{qcol} < {col.min}")
+                if col.max is not None:
+                    bounds.append(f"{qcol} > {col.max}")
+                cond = " OR ".join(bounds)
+                rule_exprs.append(
+                    f"CASE WHEN {qcol} IS NOT NULL AND ({cond}) "
+                    f"THEN 'range:{col.name}' ELSE NULL END"
+                )
+            if col.allowed_values is not None:
+                in_list = ", ".join(_sql_literal(v) for v in col.allowed_values)
+                rule_exprs.append(
+                    f"CASE WHEN {qcol} IS NOT NULL AND {qcol} NOT IN ({in_list}) "
+                    f"THEN 'allowed_values:{col.name}' ELSE NULL END"
+                )
+            if col.pattern is not None and col.type == "string":
+                lit_pat = _sql_literal(col.pattern)
+                rule_exprs.append(
+                    f"CASE WHEN {qcol} IS NOT NULL AND "
+                    f"NOT regexp_full_match(CAST({qcol} AS VARCHAR), {lit_pat}) "
+                    f"THEN 'pattern:{col.name}' ELSE NULL END"
+                )
+
+        select_cols = ", ".join(_quote_ident(c) for c in col_names)
+        if rule_exprs:
+            arr_sql = f"list_filter([{', '.join(rule_exprs)}], lambda x: x IS NOT NULL)"
+        else:
+            arr_sql = "CAST([] AS VARCHAR[])"
+
+        rows = con.execute(f"SELECT {select_cols}, {arr_sql} AS __violations FROM _ds").fetchall()
+
+        valid_rows: list[dict[str, Any]] = []
+        dlq_rows: list[dict[str, Any]] = []
+        for row in rows:
+            payload = dict(zip(col_names, row[:-1], strict=True))
+            reasons = list(row[-1] or [])
+            if not reasons:
+                valid_rows.append(payload)
+            else:
+                dlq_rows.append({"raw_payload": payload, "dlq_reason": reasons})
+    finally:
+        con.close()
+
+    return SplitResult(
+        valid_rows=valid_rows,
+        dlq_rows=dlq_rows,
+        duration_ms=round((time.perf_counter() - started) * 1000, 2),
+        duckdb_scans=1,
     )

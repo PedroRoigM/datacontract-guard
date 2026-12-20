@@ -12,7 +12,12 @@ from typer.testing import CliRunner
 from datacontract_guard.cli import app
 from datacontract_guard.contract import ColumnSpec, DataContract, QualitySLA, load_contract
 from datacontract_guard.reporters import render_json, render_markdown
-from datacontract_guard.validator import diff_contracts, infer_contract, validate_dataset
+from datacontract_guard.validator import (
+    diff_contracts,
+    infer_contract,
+    split_dataset,
+    validate_dataset,
+)
 
 runner = CliRunner()
 EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "examples"
@@ -185,3 +190,45 @@ def test_cli_init_generates_valid_contract(tmp_path: Path) -> None:
 def test_invalid_column_bounds_rejected() -> None:
     with pytest.raises(ValueError, match="cannot exceed"):
         ColumnSpec(name="speed", type="float", min=100.0, max=50.0)
+
+
+def test_split_dataset_single_pass_pushdown() -> None:
+    contract = load_contract(EXAMPLES_DIR / "f1_telemetry_contract.yaml")
+
+    ok = split_dataset(contract, EXAMPLES_DIR / "telemetry_valid.jsonl")
+    assert len(ok.valid_rows) == 3
+    assert len(ok.dlq_rows) == 0
+    assert ok.duckdb_scans == 1
+
+    drifted = split_dataset(contract, EXAMPLES_DIR / "telemetry_drifted.jsonl")
+    assert drifted.duckdb_scans == 1
+    assert len(drifted.valid_rows) == 0
+    # Row 1 & 2 share duplicate EVT-000001; row 2 also has bad driver/speed/compound/wear;
+    # row 3 has null driver & speed > 380
+    assert len(drifted.dlq_rows) == 3
+    all_reasons = {r for item in drifted.dlq_rows for r in item["dlq_reason"]}
+    assert "unique:event_id" in all_reasons
+    assert "not_null:driver_code" in all_reasons
+    assert "range:speed_kmh" in all_reasons
+    assert "allowed_values:tire_compound" in all_reasons
+    assert "range:tire_wear" in all_reasons
+
+
+def test_cli_split_writes_valid_and_dlq_files(tmp_path: Path) -> None:
+    valid_out = tmp_path / "valid.jsonl"
+    dlq_out = tmp_path / "dlq.jsonl"
+    res = runner.invoke(
+        app,
+        [
+            "split",
+            str(EXAMPLES_DIR / "f1_telemetry_contract.yaml"),
+            str(EXAMPLES_DIR / "telemetry_valid.jsonl"),
+            "--valid-out",
+            str(valid_out),
+            "--dlq-out",
+            str(dlq_out),
+        ],
+    )
+    assert res.exit_code == 0
+    assert len(valid_out.read_text(encoding="utf-8").strip().splitlines()) == 3
+    assert dlq_out.read_text(encoding="utf-8") == ""

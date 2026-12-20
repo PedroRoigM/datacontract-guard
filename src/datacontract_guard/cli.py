@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -16,7 +17,12 @@ from datacontract_guard.reporters import (
     render_json,
     render_markdown,
 )
-from datacontract_guard.validator import diff_contracts, infer_contract, validate_dataset
+from datacontract_guard.validator import (
+    diff_contracts,
+    infer_contract,
+    split_dataset,
+    validate_dataset,
+)
 
 app = typer.Typer(
     name="datacontract-guard",
@@ -112,3 +118,41 @@ def init(
     payload = spec.model_dump(exclude_none=True)
     out.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     console.print(f"[green]Wrote inferred contract to {out}[/green]")
+
+
+@app.command()
+def split(
+    contract: Annotated[Path, typer.Argument(help="Path to YAML data contract.")],
+    dataset: Annotated[
+        Path, typer.Argument(help="Path to dataset (.parquet, .csv, .json, .ndjson).")
+    ],
+    valid_out: Annotated[
+        Path, typer.Option("--valid-out", help="Output NDJSON path for valid rows.")
+    ] = Path("valid.jsonl"),
+    dlq_out: Annotated[
+        Path, typer.Option("--dlq-out", help="Output NDJSON path for DLQ rows.")
+    ] = Path("dlq.jsonl"),
+) -> None:
+    """Split valid vs. DLQ records in a single O(1) DuckDB SQL predicate-pushdown pass."""
+    try:
+        spec = load_contract(contract)
+        res = split_dataset(spec, dataset)
+    except Exception as exc:
+        console.print(f"[bold red]Error splitting dataset:[/bold red] {exc}")
+        raise typer.Exit(code=2) from exc
+
+    valid_out.write_text(
+        "\n".join(json.dumps(r, default=str) for r in res.valid_rows)
+        + ("\n" if res.valid_rows else ""),
+        encoding="utf-8",
+    )
+    dlq_out.write_text(
+        "\n".join(json.dumps(r, default=str) for r in res.dlq_rows)
+        + ("\n" if res.dlq_rows else ""),
+        encoding="utf-8",
+    )
+    console.print(
+        f"[bold green]Split complete[/bold green] in {res.duration_ms:.1f} ms "
+        f"({res.duckdb_scans} DuckDB scan) -> "
+        f"{len(res.valid_rows)} valid ({valid_out}) | {len(res.dlq_rows)} DLQ ({dlq_out})"
+    )
