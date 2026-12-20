@@ -1,0 +1,3 @@
+{"event_id": "EVT-000001", "driver_code": "ALO", "lap_number": 14, "speed_kmh": 318.4, "tire_compound": "MEDIUM", "tire_wear": 0.34}
+{"event_id": "EVT-000002", "driver_code": "SAI", "lap_number": 14, "speed_kmh": 321.1, "tire_compound": "HARD", "tire_wear": 0.21}
+{"event_id": "EVT-000003", "driver_code": "VER", "lap_number": 14, "speed_kmh": 324.8, "tire_compound": "SOFT", "tire_wear": 0.56}

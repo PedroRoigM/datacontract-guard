@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "datacontract-guard"
+version = "0.1.0"
+description = "Lightweight CLI & Python library for validating YAML Data Contracts, schema drift, and data quality gates in CI/CD pipelines (CSV, JSON/NDJSON, Parquet, DuckDB)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+  { name = "Pedro Roig Morera", email = "pedro.roig.morera@gmail.com" }
+]
+keywords = ["data-engineering", "data-contracts", "data-quality", "schema-drift", "ci-cd", "parquet", "duckdb"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Database",
+  "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = [
+  "pydantic>=2.7",
+  "pyyaml>=6.0",
+  "duckdb>=1.1",
+  "typer>=0.12",
+  "rich>=13.7",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.2",
+  "pytest-cov>=5.0",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+datacontract-guard = "datacontract_guard.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/datacontract_guard"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

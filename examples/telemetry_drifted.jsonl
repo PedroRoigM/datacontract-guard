@@ -1,0 +1,3 @@
+{"event_id": "EVT-000001", "driver_code": "ALO", "lap_number": 14, "speed_kmh": 318.4, "tire_compound": "MEDIUM", "tire_wear": 0.34, "unexpected_sensor_flag": true}
+{"event_id": "EVT-000001", "driver_code": "bad", "lap_number": 14, "speed_kmh": -12.5, "tire_compound": "ULTRA_SOFT", "tire_wear": 1.42, "unexpected_sensor_flag": false}
+{"event_id": "EVT-000003", "driver_code": null, "lap_number": 15, "speed_kmh": 410.0, "tire_compound": "SOFT", "tire_wear": 0.51, "unexpected_sensor_flag": false}

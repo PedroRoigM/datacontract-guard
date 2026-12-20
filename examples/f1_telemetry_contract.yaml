@@ -1,0 +1,37 @@
+name: f1_lap_telemetry
+version: "1.0.0"
+owner: data-platform-team
+description: High-frequency F1 lap telemetry event contract (pre-ingestion quality gate).
+strict_schema: true
+quality:
+  min_rows: 1
+columns:
+  - name: event_id
+    type: string
+    nullable: false
+    unique: true
+    pattern: "^EVT-[0-9]{6}$"
+    description: Unique telemetry sample identifier.
+  - name: driver_code
+    type: string
+    nullable: false
+    pattern: "^[A-Z]{3}$"
+  - name: lap_number
+    type: int
+    nullable: false
+    min: 1
+    max: 78
+  - name: speed_kmh
+    type: float
+    nullable: false
+    min: 0.0
+    max: 380.0
+  - name: tire_compound
+    type: string
+    nullable: false
+    allowed_values: ["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"]
+  - name: tire_wear
+    type: float
+    nullable: false
+    min: 0.0
+    max: 1.0

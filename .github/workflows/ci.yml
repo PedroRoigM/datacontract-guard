@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: uv sync --extra dev --python ${{ matrix.python-version }}
+
+      - name: Lint with Ruff
+        run: uv run ruff check src tests
+
+      - name: Run pytest with coverage
+        run: uv run pytest --cov=datacontract_guard --cov-report=term-missing
+
+      - name: Self-test F1 telemetry example contract
+        run: uv run datacontract-guard check examples/f1_telemetry_contract.yaml examples/telemetry_valid.jsonl --format markdown
